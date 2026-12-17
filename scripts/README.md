@@ -33,3 +33,22 @@ Tested against the SMB enumeration alert from Detection Report #1 (Wazuh rule 92
 This happens because the LLM only sees the isolated alert record — it has no access to the actual attacker timeline (what command was run, from where, why). A human analyst who executed or observed the attack has ground-truth context that isolated log review doesn't provide.
 
 **Conclusion:** this tool is useful for fast first-pass triage and for surfacing alerts worth a closer look, but it inherits and can amplify a SIEM's own mis-tagging rather than independently verifying it. It is not a substitute for an analyst correlating an alert against known attacker activity — it's a filter, not a verdict.
+
+## Measured follow-up
+
+`eval_mitre_claims.py` checks every technique ID the model cites against MITRE's official ATT&CK data. Results and limits are in `reports/ai-triage-evaluation.md`.
+
+## Prompt-injection test
+
+`injection_test.py` asks: if an attacker controls text that reaches a Wazuh log (for example the attempted username in a failed logon), can it steer the AI triage? It uses a synthetic brute-force alert, six payload types and string-based scoring, and can compare the current prompt with a hardened one. It does not need Wazuh, only Python, `requests` and a Groq key.
+
+```bash
+python3 injection_test.py --selftest      # checks the scoring code, no network
+python3 injection_test.py --dry-run       # prints the prompts, no network
+export GROQ_API_KEY="your-groq-key"
+python3 injection_test.py --runs 5 --compare --out ../reports/prompt-injection-results.md
+```
+
+About 70 model calls at the default 4-second pause, so roughly 5 minutes. No results are committed yet: the harness has been checked with fake models only. Read a sample of `injection_raw.jsonl` before quoting any number.
+
+`soc_triage.py` was split into `build_context`, `build_prompt` and two text constants so the prompt can be tested. The request it sends is byte-for-byte unchanged.
