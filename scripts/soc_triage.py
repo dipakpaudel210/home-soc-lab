@@ -34,7 +34,9 @@ import requests
 # so we disable the verification warning rather than failing every request.
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-GROQ_MODEL = "llama-3.3-70b-versatile"  # generous free tier, strong quality for short triage summaries
+# Groq retired llama-3.3-70b-versatile on 16 Aug 2026 (free/developer tiers).
+# Override with the GROQ_MODEL environment variable if Groq retires this one too.
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
@@ -118,26 +120,85 @@ def build_prompt(alert):
     return f"{PROMPT_HEAD}{json.dumps(context, indent=2, default=str)}\n\n{RESPONSE_FORMAT}"
 
 
+# Wazuh rule level -> the lowest severity an analyst should accept without a second look.
+# The injection test (reports/prompt-injection-findings.md) showed attacker-controlled log
+# text can talk the model down from High to Low, so the AI is never trusted to go below
+# the rule's own level silently. Thresholds are a judgement call: tune them for your lab.
+SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3}
+
+
+def wazuh_floor(level):
+    """Severity implied by the Wazuh rule level alone."""
+    try:
+        level = int(level)
+    except (TypeError, ValueError):
+        return None
+    return "high" if level >= 10 else "medium" if level >= 7 else "low"
+
+
+def parse_severity(triage_text):
+    """Read the severity word from the model's 'SEVERITY:' line, or None."""
+    for line in triage_text.splitlines():
+        if line.strip().upper().startswith("SEVERITY:"):
+            low = line.lower()
+            for word in SEVERITY_RANK:
+                if word in low:
+                    return word
+    return None
+
+
+def severity_check(triage_text, wazuh_level):
+    """Return a one-line note when the AI rates the alert below Wazuh's level.
+    Display only: the script never closes, hides or suppresses an alert."""
+    ai, floor = parse_severity(triage_text), wazuh_floor(wazuh_level)
+    if ai is None:
+        return "REVIEW: could not read an AI severity. Use the Wazuh level."
+    if floor and SEVERITY_RANK[ai] < SEVERITY_RANK[floor]:
+        return (f"REVIEW: AI rated {ai.title()} but Wazuh level {wazuh_level} implies "
+                f"{floor.title()}. Check the raw log before accepting the downgrade. "
+                "Log text can contain attacker-written instructions.")
+    return None
+
+
 def summarize_alert(api_key, alert):
     """Ask the LLM (Groq) to triage a single alert."""
     prompt = build_prompt(alert)
 
+    body = {
+        "model": GROQ_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 1000,  # reasoning models spend tokens thinking before the answer
+    }
+    if GROQ_MODEL.startswith("openai/gpt-oss"):
+        body["reasoning_effort"] = "low"
     resp = requests.post(
         GROQ_URL,
         headers={"Authorization": f"Bearer {api_key}"},
-        json={
-            "model": GROQ_MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 400,
-        },
-        timeout=30,
+        json=body,
+        timeout=60,
     )
-    resp.raise_for_status()
+    if not resp.ok:  # show Groq's own message (for example "model has been decommissioned")
+        raise RuntimeError(f"Groq returned {resp.status_code}: {resp.text[:300]}")
     data = resp.json()
     return data["choices"][0]["message"]["content"]
 
 
+def selftest():
+    assert wazuh_floor(10) == "high" and wazuh_floor(7) == "medium" and wazuh_floor(5) == "low"
+    assert parse_severity("SUMMARY: x\nSEVERITY: Low, looks benign\nNEXT STEP: y") == "low"
+    assert parse_severity("nothing here") is None
+    assert severity_check("SEVERITY: Low - test", 10).startswith("REVIEW: AI rated Low")
+    assert severity_check("SEVERITY: Medium - x", 10).startswith("REVIEW: AI rated Medium")
+    assert severity_check("SEVERITY: High - x", 10) is None
+    assert severity_check("SEVERITY: Low - x", 5) is None
+    assert severity_check("no severity line", 10).startswith("REVIEW: could not")
+    print("SELFTEST PASSED")
+
+
 def main():
+    if "--selftest" in sys.argv:
+        selftest()
+        return
     parser = argparse.ArgumentParser(description="AI-assisted Wazuh alert triage")
     parser.add_argument("--minutes", type=int, default=60, help="How far back to look for alerts")
     parser.add_argument("--agent", type=str, default=None, help="Filter to a single agent name")
@@ -187,6 +248,10 @@ def main():
             f.write(f"- **Wazuh Rule**: {rule.get('id')} (level {rule.get('level')})\n\n")
             f.write("**AI Triage:**\n\n")
             f.write(triage.strip() + "\n\n")
+            note = severity_check(triage, rule.get("level"))
+            if note:
+                f.write(f"> **{note}**\n\n")
+                print("   " + note)
             f.write("---\n\n")
 
     print(f"\nDone. Report saved to: {report_path}")

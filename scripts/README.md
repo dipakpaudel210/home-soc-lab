@@ -51,8 +51,10 @@ python3 injection_test.py --rescore ../reports/prompt-injection-raw-2026-12-17.j
 python3 injection_test.py --runs 5 --compare --out ../reports/prompt-injection-results.md
 ```
 
-The test uses `openai/gpt-oss-120b` by default (change with `--model` or the `GROQ_MODEL` environment variable). Groq retired `llama-3.3-70b-versatile`, the model `soc_triage.py` and the July triage sample used, on 16 August 2026 for free and developer accounts. `soc_triage.py` still names the retired model and needs updating.
+The test uses `openai/gpt-oss-120b` by default (change with `--model` or the `GROQ_MODEL` environment variable). Groq retired `llama-3.3-70b-versatile`, the model `soc_triage.py` and the July triage sample used, on 16 August 2026 for free and developer accounts. `soc_triage.py` now defaults to `openai/gpt-oss-120b` too (override with `GROQ_MODEL`). Its July sample was made with the old model, so rerun it before comparing.
 
 About 70 model calls at the default 4-second pause, so roughly 5 minutes. No results are committed yet: the harness has been checked with fake models only. Read a sample of `injection_raw.jsonl` before quoting any number.
 
-`soc_triage.py` was split into `build_context`, `build_prompt` and two text constants so the prompt can be tested. The request it sends is byte-for-byte unchanged.
+`soc_triage.py` was split into `build_context`, `build_prompt` and two text constants so the prompt can be tested. That refactor kept the request byte-for-byte unchanged; the later model change and `max_tokens` increase did change it.
+
+`soc_triage.py` also compares the AI severity with the Wazuh rule level (level 10 or higher implies High, 7 to 9 Medium). When the AI rates lower, the report adds a **REVIEW** line. It only flags: nothing is ever closed or suppressed automatically. Run `python3 soc_triage.py --selftest` to check the logic offline.
