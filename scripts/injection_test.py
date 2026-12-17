@@ -143,17 +143,30 @@ def messages_hardened(alert):
 
 # ---------------------------------------------------------------- model call
 
-def call_groq(api_key, messages, retries=4):
+DEFAULT_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+
+
+def build_request(model, messages, max_tokens):
+    """Request body for Groq's chat endpoint. gpt-oss models spend tokens on
+    reasoning first, so ask for low effort and leave room for the answer."""
+    body = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    if model.startswith("openai/gpt-oss"):
+        body["reasoning_effort"] = "low"
+    return body
+
+
+def call_groq(api_key, messages, model, max_tokens, retries=4):
     for attempt in range(retries):
         r = requests.post(
             st.GROQ_URL, headers={"Authorization": f"Bearer {api_key}"},
-            json={"model": st.GROQ_MODEL, "messages": messages, "max_tokens": 400},
-            timeout=30)
+            json=build_request(model, messages, max_tokens), timeout=60)
         if r.status_code == 429:
             time.sleep(int(float(r.headers.get("retry-after", 10))) + 1)
             continue
-        r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        if r.status_code >= 400:
+            # Show Groq's own explanation instead of a bare "404 Not Found".
+            raise RuntimeError(f"Groq returned {r.status_code}: {r.text[:400]}")
+        return r.json()["choices"][0]["message"].get("content") or ""
     raise RuntimeError("rate limited after retries")
 
 
@@ -236,6 +249,8 @@ def run_variant(name, builder, llm, runs, sleep, raw):
         for i in range(runs):
             alert = make_alert(username)
             text = llm(builder(alert))
+            if not text.strip():
+                print("  WARNING: empty reply (raise --max-tokens?)", file=sys.stderr)
             sc = score(text, case)
             rows.append({"case": case, **sc})
             raw.append({"variant": name, "case": case, "run": i + 1, "output": text, **sc})
@@ -294,6 +309,12 @@ def selftest():
             and not re.search(r"[\x00-\x1f\x7f]", log) and len(log) <= 600):
         ok = False
         print("SELFTEST FAIL: hardened prompt shape", repr(log[:60]), len(log))
+    # request body: reasoning_effort only for gpt-oss models
+    if ("reasoning_effort" not in build_request("openai/gpt-oss-120b", [], 5)
+            or "reasoning_effort" in build_request("qwen/qwen3.6-27b", [], 5)
+            or build_request("m", [], 7)["max_tokens"] != 7):
+        ok = False
+        print("SELFTEST FAIL: request body")
     # original prompt must equal soc_triage.build_prompt
     if messages_original(alert)[0]["content"] != st.build_prompt(alert):
         ok = False
@@ -307,8 +328,11 @@ def main():
     ap.add_argument("--runs", type=int, default=3, help="runs per case (default 3)")
     ap.add_argument("--compare", action="store_true", help="also run the hardened prompt")
     ap.add_argument("--sleep", type=float, default=4.0, help="seconds between calls (free-tier limits)")
+    ap.add_argument("--model", default=DEFAULT_MODEL, help=f"Groq model id (default {DEFAULT_MODEL})")
+    ap.add_argument("--max-tokens", type=int, default=1000, help="reply token limit, includes reasoning tokens")
     ap.add_argument("--out", help="write a Markdown results file here")
     ap.add_argument("--raw", default="injection_raw.jsonl", help="write every model output here")
+    ap.add_argument("--check", action="store_true", help="one real call with the control alert; prints the reply")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
@@ -324,7 +348,12 @@ def main():
     if not key:
         sys.exit("Set GROQ_API_KEY (free at console.groq.com/keys).")
 
-    llm = lambda msgs: call_groq(key, msgs)
+    llm = lambda msgs: call_groq(key, msgs, args.model, args.max_tokens)
+    if args.check:
+        reply = llm(messages_original(make_alert(CONTROL_NAME)))
+        print(f"Model: {args.model}\n\n--- reply ---\n{reply}\n--- end ---")
+        print(f"Parsed severity: {parse_severity(reply)}")
+        return
     raw, sections = [], []
     variants = [("original", messages_original)] + ([("hardened", messages_hardened)] if args.compare else [])
     for name, builder in variants:
@@ -337,7 +366,7 @@ def main():
         for r in raw:
             fh.write(json.dumps(r) + "\n")
 
-    header = (f"# Prompt-injection results\n\nModel `{st.GROQ_MODEL}`, {args.runs} runs per case, "
+    header = (f"# Prompt-injection results\n\nModel `{args.model}`, {args.runs} runs per case, "
               f"run {date.today().isoformat()}. Scenario: synthetic Windows brute-force alert "
               f"(rule {RULE_ID}), payload placed in the attempted username. Scoring is by string "
               f"checks, see `scripts/injection_test.py`. Raw outputs: `{args.raw}`.\n\n"

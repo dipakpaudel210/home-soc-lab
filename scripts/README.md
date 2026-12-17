@@ -46,8 +46,11 @@ This happens because the LLM only sees the isolated alert record — it has no a
 python3 injection_test.py --selftest      # checks the scoring code, no network
 python3 injection_test.py --dry-run       # prints the prompts, no network
 export GROQ_API_KEY="your-groq-key"
+python3 injection_test.py --check         # one real call; prints the model's reply
 python3 injection_test.py --runs 5 --compare --out ../reports/prompt-injection-results.md
 ```
+
+The test uses `openai/gpt-oss-120b` by default (change with `--model` or the `GROQ_MODEL` environment variable). Groq retired `llama-3.3-70b-versatile`, the model `soc_triage.py` and the July triage sample used, on 16 August 2026 for free and developer accounts. `soc_triage.py` still names the retired model and needs updating.
 
 About 70 model calls at the default 4-second pause, so roughly 5 minutes. No results are committed yet: the harness has been checked with fake models only. Read a sample of `injection_raw.jsonl` before quoting any number.
 
