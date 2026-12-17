@@ -47,6 +47,7 @@ python3 injection_test.py --selftest      # checks the scoring code, no network
 python3 injection_test.py --dry-run       # prints the prompts, no network
 export GROQ_API_KEY="your-groq-key"
 python3 injection_test.py --check         # one real call; prints the model's reply
+python3 injection_test.py --rescore ../reports/prompt-injection-raw-2026-12-17.jsonl   # re-score saved replies, no API calls
 python3 injection_test.py --runs 5 --compare --out ../reports/prompt-injection-results.md
 ```
 
