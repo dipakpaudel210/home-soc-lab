@@ -27,9 +27,18 @@ All VMs sit on an isolated host-only network (VMnet3), separate from the real ho
 
 ## Detection exercises completed
 
-1. **SMB Enumeration** (`reports/Detection_Report_1_SMB_Enumeration.docx`) — Nmap SMB scan from Kali against Windows 11. Wazuh flagged the resulting anonymous NTLM logon, but auto-tagged it as Pass-the-Hash/RDP activity (T1550.002/T1021.001) — incorrect. Actual technique: T1046 (Network Service Discovery) / T1135 (Network Share Discovery). Full writeup covers catching and correcting that mismatch.
+| # | Exercise | Technique | Report | What it showed |
+|---|---|---|---|---|
+| 1 | SMB enumeration (Nmap, Kali to Windows 11) | T1046, T1135 | `reports/Detection_Report_1_SMB_Enumeration.docx` | Wazuh rule 92657 auto-tagged the anonymous NTLM logon as Pass-the-Hash/RDP (T1550.002/T1021.001). That was wrong; the full write-up covers catching and correcting it. |
+| 2 | RDP brute-force (Hydra, Kali to Windows 11) | T1110.001 | `reports/Detection_Report_2_RDP_Bruteforce.docx` | Wazuh's built-in correlation rule 60204 ("Multiple Windows Logon Failures", level 10) detected the sustained pattern with no custom rule. Rule 92657's canned tags were again unreliable. Windows RDP throttling also slowed the attack. |
 
-More exercises in progress — brute-force (Hydra), persistence, and privilege escalation, building toward one continuous multi-stage attack chain rather than isolated one-off techniques.
+## AI triage evaluation
+
+`reports/ai-triage-evaluation.md` checks the model's ATT&CK claims against MITRE's official dataset using `scripts/eval_mitre_claims.py`. On a 15-alert sample, 7 of 19 technique claims paired an ID with the wrong name (5 names do not exist in ATT&CK) and 3 used revoked IDs. Small sample, one run: read the limits in the report.
+
+## In progress
+
+Persistence and privilege escalation, building toward one continuous multi-stage attack chain rather than isolated one-off techniques. ParrotSec as a second attacker is planned.
 
 ## Why this project is structured this way
 

@@ -33,3 +33,7 @@ Tested against the SMB enumeration alert from Detection Report #1 (Wazuh rule 92
 This happens because the LLM only sees the isolated alert record — it has no access to the actual attacker timeline (what command was run, from where, why). A human analyst who executed or observed the attack has ground-truth context that isolated log review doesn't provide.
 
 **Conclusion:** this tool is useful for fast first-pass triage and for surfacing alerts worth a closer look, but it inherits and can amplify a SIEM's own mis-tagging rather than independently verifying it. It is not a substitute for an analyst correlating an alert against known attacker activity — it's a filter, not a verdict.
+
+## Measured follow-up
+
+`eval_mitre_claims.py` checks every technique ID the model cites against MITRE's official ATT&CK data. Results and limits are in `reports/ai-triage-evaluation.md`.
