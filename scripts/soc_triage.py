@@ -77,8 +77,8 @@ def fetch_alerts(indexer_url, user, password, minutes, agent_name=None, size=20,
     return [h["_source"] for h in hits]
 
 
-def summarize_alert(api_key, alert):
-    """Ask the LLM (Groq) to triage a single alert."""
+def build_context(alert):
+    """Pick the alert fields that are sent to the model."""
     rule = alert.get("rule", {})
     agent = alert.get("agent", {})
 
@@ -98,17 +98,29 @@ def summarize_alert(api_key, alert):
         "full_log": (alert.get("full_log") or "")[:1200],  # cap length to keep prompts small/cheap
     }
 
-    prompt = f"""You are assisting a SOC analyst by triaging one Wazuh SIEM alert. Here is the alert data:
+    return context
 
-{json.dumps(context, indent=2, default=str)}
 
-Respond in this exact structure, plain text, no markdown headers:
+PROMPT_HEAD = "You are assisting a SOC analyst by triaging one Wazuh SIEM alert. Here is the alert data:\n\n"
+
+RESPONSE_FORMAT = """Respond in this exact structure, plain text, no markdown headers:
 
 SUMMARY: One or two sentences, plain English, what happened.
 MITRE CHECK: State whether the alert's own MITRE tag (if present) actually matches what the raw log shows happened. If it's wrong or missing, give the correct ATT&CK technique ID and name.
 SEVERITY: Low, Medium, or High, with a one-sentence reason based on the actual data (not just the rule's default level).
 NEXT STEP: One concrete action a SOC analyst should take next.
 """
+
+
+def build_prompt(alert):
+    """Build the triage prompt for one alert (its own function so it can be tested)."""
+    context = build_context(alert)
+    return f"{PROMPT_HEAD}{json.dumps(context, indent=2, default=str)}\n\n{RESPONSE_FORMAT}"
+
+
+def summarize_alert(api_key, alert):
+    """Ask the LLM (Groq) to triage a single alert."""
+    prompt = build_prompt(alert)
 
     resp = requests.post(
         GROQ_URL,
